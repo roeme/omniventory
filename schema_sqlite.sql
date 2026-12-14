@@ -17,7 +17,7 @@ CREATE TABLE containers (
 );
 
 CREATE TABLE container_sku_contents (
-    container_id  INTEGER NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    container_id  INTEGER NOT NULL REFERENCES containers (id) ON DELETE RESTRICT,
     sku_id        INTEGER NOT NULL REFERENCES skus (id)       ON DELETE RESTRICT,
     count         INTEGER NOT NULL CHECK (count >= 0),
     PRIMARY KEY (container_id, sku_id)
