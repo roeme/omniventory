@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omniventory"
+version = "0.1.0"
+description = "REST API for the inventory data model (SKUs, containers, contents)"
+requires-python = ">=3.11"
+dependencies = [
+    "connexion[flask,uvicorn,swagger-ui]>=3.1,<4",
+    "SQLAlchemy>=2.0,<3",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["omniventory*"]
+
+[tool.setuptools.package-data]
+omniventory = ["openapi/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    # Emitted by connexion's own import of starlette.testclient; not ours to fix.
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]

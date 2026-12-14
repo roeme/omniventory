@@ -1,0 +1,633 @@
+openapi: 3.0.3
+info:
+  title: Omniventory API
+  version: 0.1.0
+  description: |
+    REST API over the inventory data model: SKUs, a tree of containers, and
+    per-container SKU counts.
+
+    Errors use RFC 7807 `application/problem+json`. Request validation
+    errors are `400`; `404` is a missing resource; `409` is a conflict with
+    the current state (uniqueness, non-empty container, insufficient stock);
+    `422` is a well-formed request that breaks a domain rule (e.g. a
+    container cycle, a reference to a non-existent entity in the body).
+
+tags:
+  - name: skus
+  - name: containers
+  - name: contents
+  - name: transfers
+
+paths:
+  # ------------------------------------------------------------------ SKUs
+  /skus:
+    get:
+      tags: [skus]
+      summary: List SKUs
+      operationId: omniventory.handlers.skus.list_skus
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - name: q
+          in: query
+          description: Case-insensitive substring match on name or sku_identifier.
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: A page of SKUs
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkuPage'}
+    post:
+      tags: [skus]
+      summary: Create a SKU
+      operationId: omniventory.handlers.skus.create_sku
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SkuCreate'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sku'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /skus/by-identifier/{sku_identifier}:
+    get:
+      tags: [skus]
+      summary: Look up a SKU by its sku_identifier
+      operationId: omniventory.handlers.skus.get_sku_by_identifier
+      parameters:
+        - name: sku_identifier
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: The SKU
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sku'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /skus/{sku_id}:
+    parameters:
+      - $ref: '#/components/parameters/SkuId'
+    get:
+      tags: [skus]
+      summary: Get a SKU
+      operationId: omniventory.handlers.skus.get_sku
+      responses:
+        '200':
+          description: The SKU
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sku'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [skus]
+      summary: Update a SKU (partial)
+      operationId: omniventory.handlers.skus.update_sku
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SkuUpdate'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sku'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [skus]
+      summary: Delete a SKU
+      description: |
+        Allowed only when no container holds a non-zero count of this SKU.
+        Zero-count content rows are removed together with the SKU.
+      operationId: omniventory.handlers.skus.delete_sku
+      responses:
+        '204': {description: Deleted}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /skus/{sku_id}/locations:
+    parameters:
+      - $ref: '#/components/parameters/SkuId'
+    get:
+      tags: [skus]
+      summary: Containers holding this SKU
+      operationId: omniventory.handlers.skus.get_sku_locations
+      responses:
+        '200':
+          description: Locations and total count
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SkuLocations'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # ------------------------------------------------------------ Containers
+  /containers:
+    get:
+      tags: [containers]
+      summary: List containers
+      operationId: omniventory.handlers.containers.list_containers
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - name: parent_id
+          in: query
+          description: Only direct children of this container.
+          schema: {type: integer, minimum: 1}
+        - name: root
+          in: query
+          description: Only top-level containers (no parent). Cannot be combined with parent_id.
+          schema: {type: boolean}
+        - name: q
+          in: query
+          description: Case-insensitive substring match on name.
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: A page of containers
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContainerPage'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+    post:
+      tags: [containers]
+      summary: Create a container
+      operationId: omniventory.handlers.containers.create_container
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContainerCreate'}
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Container'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+  /containers/{container_id}:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+    get:
+      tags: [containers]
+      summary: Get a container with its parent and direct children
+      operationId: omniventory.handlers.containers.get_container
+      responses:
+        '200':
+          description: The container
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContainerDetail'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [containers]
+      summary: Rename and/or move a container
+      description: |
+        Set `parent_container_id` to move the container (null = make it
+        top-level). Moves that would create a cycle are rejected with 422.
+      operationId: omniventory.handlers.containers.update_container
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContainerUpdate'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Container'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+    delete:
+      tags: [containers]
+      summary: Delete an empty container
+      description: |
+        Allowed only when the container has no child containers and holds
+        no SKU with a non-zero count. Zero-count content rows are removed
+        together with the container. Otherwise 409 with `child_container_ids`
+        and `non_empty_sku_ids` listing what has to be moved first.
+      operationId: omniventory.handlers.containers.delete_container
+      responses:
+        '204': {description: Deleted}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /containers/{container_id}/children:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+    get:
+      tags: [containers]
+      summary: Direct children of a container
+      operationId: omniventory.handlers.containers.get_children
+      responses:
+        '200':
+          description: Child containers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Container'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /containers/{container_id}/tree:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+    get:
+      tags: [containers]
+      summary: Full subtree rooted at a container
+      operationId: omniventory.handlers.containers.get_tree
+      responses:
+        '200':
+          description: Nested subtree
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContainerTreeNode'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /containers/{container_id}/path:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+    get:
+      tags: [containers]
+      summary: Ancestor chain from the top-level container down to this one
+      operationId: omniventory.handlers.containers.get_path
+      responses:
+        '200':
+          description: Root first, the requested container last
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Container'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  # -------------------------------------------------------------- Contents
+  /containers/{container_id}/contents:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+    get:
+      tags: [contents]
+      summary: SKUs in a container
+      operationId: omniventory.handlers.contents.list_contents
+      parameters:
+        - name: recursive
+          in: query
+          description: Sum counts over the container and all its descendants.
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Contents
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentsListing'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /containers/{container_id}/contents/{sku_id}:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+      - $ref: '#/components/parameters/SkuId'
+    get:
+      tags: [contents]
+      summary: Count of one SKU in a container
+      operationId: omniventory.handlers.contents.get_content
+      responses:
+        '200':
+          description: Content row
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentRow'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [contents]
+      summary: Set the count of a SKU in a container (creates the row if needed)
+      description: A count of 0 keeps the row, so the slot persists for restocking.
+      operationId: omniventory.handlers.contents.set_content
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContentSet'}
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentRow'}
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentRow'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [contents]
+      summary: Remove a SKU slot from a container
+      description: Allowed only when its count is 0; move or zero the stock first.
+      operationId: omniventory.handlers.contents.delete_content
+      responses:
+        '204': {description: Deleted}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /containers/{container_id}/contents/{sku_id}/adjust:
+    parameters:
+      - $ref: '#/components/parameters/ContainerId'
+      - $ref: '#/components/parameters/SkuId'
+    post:
+      tags: [contents]
+      summary: Atomically add to / remove from a SKU count
+      description: |
+        Creates the row when it doesn't exist and delta >= 0. Fails with 409
+        if the resulting count would be negative.
+      operationId: omniventory.handlers.contents.adjust_content
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ContentAdjust'}
+      responses:
+        '200':
+          description: New state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentRow'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  # ------------------------------------------------------------- Transfers
+  /transfers:
+    post:
+      tags: [transfers]
+      summary: Move stock between containers (single transaction)
+      description: |
+        - `sku_id` + `count`: move that many of one SKU.
+        - `sku_id` only: move all of that SKU.
+        - neither: move all stock in the source container.
+
+        Source rows are kept with count 0. Destination rows are created as
+        needed. 409 if the source has insufficient stock.
+      operationId: omniventory.handlers.transfers.create_transfer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransferRequest'}
+      responses:
+        '200':
+          description: What was moved
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TransferResult'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+
+components:
+  parameters:
+    SkuId:
+      name: sku_id
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+    ContainerId:
+      name: container_id
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 500, default: 50}
+    Offset:
+      name: offset
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Conflict:
+      description: Conflicts with current state
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Unprocessable:
+      description: Violates a domain rule
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 7807 problem details; may carry extra members.
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+      additionalProperties: true
+
+    PageMeta:
+      type: object
+      required: [total, limit, offset]
+      properties:
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+
+    # --- SKUs
+    Sku:
+      type: object
+      required: [id, name, description, sku_identifier, picture]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        sku_identifier: {type: string}
+        picture: {type: string, nullable: true, description: File path or URL}
+    SkuCreate:
+      type: object
+      additionalProperties: false
+      required: [name, sku_identifier]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 255}
+        description: {type: string, nullable: true}
+        sku_identifier: {type: string, minLength: 1, maxLength: 100}
+        picture: {type: string, nullable: true}
+    SkuUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 255}
+        description: {type: string, nullable: true}
+        sku_identifier: {type: string, minLength: 1, maxLength: 100}
+        picture: {type: string, nullable: true}
+    SkuPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/Sku'}
+    SkuLocations:
+      type: object
+      required: [sku_id, total, locations]
+      properties:
+        sku_id: {type: integer}
+        total: {type: integer}
+        locations:
+          type: array
+          items:
+            type: object
+            required: [container_id, container_name, count]
+            properties:
+              container_id: {type: integer}
+              container_name: {type: string}
+              count: {type: integer}
+
+    # --- Containers
+    Container:
+      type: object
+      required: [id, name, parent_container_id]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        parent_container_id: {type: integer, nullable: true}
+    ContainerDetail:
+      allOf:
+        - $ref: '#/components/schemas/Container'
+        - type: object
+          required: [parent, children]
+          properties:
+            parent:
+              # Inline rather than allOf+$ref: OpenAPI 3.0 ignores `nullable` next to a $ref.
+              type: object
+              nullable: true
+              required: [id, name, parent_container_id]
+              properties:
+                id: {type: integer}
+                name: {type: string}
+                parent_container_id: {type: integer, nullable: true}
+            children:
+              type: array
+              items: {$ref: '#/components/schemas/Container'}
+    ContainerCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 255}
+        parent_container_id: {type: integer, minimum: 1, nullable: true}
+    ContainerUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 255}
+        parent_container_id: {type: integer, minimum: 1, nullable: true}
+    ContainerPage:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items: {$ref: '#/components/schemas/Container'}
+    ContainerTreeNode:
+      type: object
+      required: [id, name, parent_container_id, children]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        parent_container_id: {type: integer, nullable: true}
+        children:
+          # Each item is itself a ContainerTreeNode. Not expressed as a
+          # self-$ref because Connexion inlines refs, and a recursive schema
+          # then can't be serialized at /openapi.json.
+          type: array
+          items:
+            type: object
+            description: ContainerTreeNode (recursive)
+            required: [id, name, parent_container_id, children]
+
+    # --- Contents
+    ContentRow:
+      type: object
+      required: [container_id, sku_id, count]
+      properties:
+        container_id: {type: integer}
+        sku_id: {type: integer}
+        count: {type: integer, minimum: 0}
+    ContentItem:
+      type: object
+      required: [sku_id, sku_identifier, name, count]
+      properties:
+        sku_id: {type: integer}
+        sku_identifier: {type: string}
+        name: {type: string}
+        count: {type: integer, minimum: 0}
+    ContentsListing:
+      type: object
+      required: [container_id, recursive, items]
+      properties:
+        container_id: {type: integer}
+        recursive: {type: boolean}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ContentItem'}
+    ContentSet:
+      type: object
+      additionalProperties: false
+      required: [count]
+      properties:
+        count: {type: integer, minimum: 0}
+    ContentAdjust:
+      type: object
+      additionalProperties: false
+      required: [delta]
+      properties:
+        delta: {type: integer}
+
+    # --- Transfers
+    TransferRequest:
+      type: object
+      additionalProperties: false
+      required: [from_container_id, to_container_id]
+      properties:
+        from_container_id: {type: integer, minimum: 1}
+        to_container_id: {type: integer, minimum: 1}
+        sku_id: {type: integer, minimum: 1}
+        count: {type: integer, minimum: 1, description: Requires sku_id. Omit to move all.}
+    TransferResult:
+      type: object
+      required: [from_container_id, to_container_id, moved]
+      properties:
+        from_container_id: {type: integer}
+        to_container_id: {type: integer}
+        moved:
+          type: array
+          items:
+            type: object
+            required: [sku_id, count]
+            properties:
+              sku_id: {type: integer}
+              count: {type: integer}
