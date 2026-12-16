@@ -12,8 +12,8 @@ These decisions are not set in stone, but are what guides Omniventory developmen
 - single user
 - not internet-reachable
 - keep it simple, stupid
-- things are always kept in a container (box, drawer, magazine, room,...) somwhere
-- container and can contain other containers, and things at the same time (a house, for example)
+- things (SKU) are always kept in a container (box, drawer, magazine, room,...) somewhere
+- a container can contain other containers, and things (SKU) at the same time (a house, for example)
 
 # Architecture
 
@@ -25,3 +25,5 @@ Omniventory consists of three major parts:
    - web client hosted on the same box, or somewhere else (and multiple ones at that)
    - mobile phone client
    - various others coming the future, who knows
+
+1 & 2 are intended to run on the same box

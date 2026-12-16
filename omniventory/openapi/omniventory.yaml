@@ -533,9 +533,16 @@ components:
       type: object
       additionalProperties: false
       required: [name]
+      # Explicit example: otherwise Swagger UI generates parent_container_id: 1,
+      # which fails with 422 on an empty database.
+      example: {name: Warehouse}
       properties:
         name: {type: string, minLength: 1, maxLength: 255}
-        parent_container_id: {type: integer, minimum: 1, nullable: true}
+        parent_container_id:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: Omit or set to null to create a top-level (root) container.
     ContainerUpdate:
       type: object
       additionalProperties: false

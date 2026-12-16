@@ -135,6 +135,7 @@ ports, so the proxy is the only way in. There is a single user and no roles.
 ```sh
 cp .env.example .env                 # set OMNIVENTORY_HOST, ports, TLS mode
 scripts/set-basic-auth.sh admin      # prompts; writes caddy/basic_auth_users
+scripts/setup.sh                     # checks packages and config, says what's missing
 podman compose up -d --build         # docker compose works the same way
 ```
 
@@ -159,7 +160,9 @@ right port.
   curl --cacert omniventory-root.crt -u admin https://inventory.lan/api/v1/skus
   ```
   The certificate only covers the names in `OMNIVENTORY_HOST`. Connecting
-  via any other name or IP fails the TLS handshake.
+  via any other name or IP fails the TLS handshake. Clients connecting by IP
+  send no server name, so also set `TLS_DEFAULT_SNI` to that IP (only one
+  IP is possible).
 - **`acme`**: certificates from an ACME CA. Set `ACME_EMAIL`, which is
   required. Without other settings this uses Let's Encrypt, which needs a
   public DNS name, with ports 80/443 reachable from the internet or a host
@@ -183,8 +186,10 @@ Consistent backup while running:
 podman compose exec -T api python3 -c "import sqlite3,sys; d=sqlite3.connect('/tmp/b.db'); sqlite3.connect('/data/omniventory.db').backup(d); d.close(); sys.stdout.buffer.write(open('/tmp/b.db','rb').read())" > omniventory-backup.db
 ```
 
-For Postgres, set
-`DATABASE_URL=postgresql+psycopg://...`; the driver is already in the image.
+For Postgres, set `OMNIVENTORY_DATABASE_URL=postgresql+psycopg://...` in
+`.env`; the driver is already in the image. API settings in `.env` carry an
+`OMNIVENTORY_` prefix, and compose maps them to the app's variable names
+(see the comment in `compose.yaml`).
 If the database runs in another container, add it to the `backend` network.
 
 ## Running behind a reverse proxy
