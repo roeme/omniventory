@@ -135,7 +135,7 @@ ports, so the proxy is the only way in. There is a single user and no roles.
 ```sh
 cp .env.example .env                 # set OMNIVENTORY_HOST, ports, TLS mode
 scripts/set-basic-auth.sh admin      # prompts; writes caddy/basic_auth_users
-scripts/setup.sh                     # checks packages and config, says what's missing
+python3 scripts/setup.py             # checks packages and config, says what's missing
 podman compose up -d --build         # docker compose works the same way
 ```
 
