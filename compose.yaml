@@ -1,0 +1,104 @@
+# Omniventory: API + Caddy (TLS + basic auth).
+#
+#   cp .env.example .env                 # adjust
+#   python3 scripts/setup.py             # sets the login, checks the host
+#   podman compose up -d --build         # or: docker compose up -d --build
+#
+# Needs podman-compose >= 1.6 or docker compose >= 2. scripts/setup.py
+# installs podman-compose from PyPI (pipx) if it's missing or older.
+#
+# Caddy is the only service with published ports. The API sits on an
+# internal network with no route to the host or the outside, so every request
+# has to go through basic auth.
+
+name: omniventory
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/omniventory-api:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////data/omniventory.db}
+      API_PREFIX: ${API_PREFIX:-/api/v1}
+      SWAGGER_UI: ${SWAGGER_UI:-true}
+      # sqlite allows only one writer at a time; keep this small in case of sqlite
+      # even so, omniventory isn't yet intended to be so big that you would need
+      # a lot of workers here.
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
+    volumes:
+      # The database. Default: the api-data volume. OMNIVENTORY_DATA_DIR in
+      # .env puts it in a host directory instead; scripts/setup.py creates
+      # that directory and gives it to the container's user (uid 10001).
+      # 'Z' relabels it for SELinux, private to this container; other hosts
+      # ignore it.
+      - ${OMNIVENTORY_DATA_DIR:-omniventory-data}:/data:Z
+    networks:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Goes straight to the app, so no auth. Also checks the DB.
+      test: ["CMD", "/app/healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  caddy:
+    image: mirror.gcr.io/library/caddy:2   # Google's pull-through mirror of Docker Hub
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      # Same port inside and outside, see http_port/https_port in the Caddyfile.
+      - "${HTTP_PORT:-80}:${HTTP_PORT:-80}"
+      - "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
+      - "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}/udp"   # HTTP/3
+    environment:   # read by caddy/Caddyfile
+      CADDY_SITE: ${OMNIVENTORY_HOST:-localhost}
+      CADDY_HTTP_PORT: ${HTTP_PORT:-80}
+      CADDY_HTTPS_PORT: ${HTTPS_PORT:-443}
+      CADDY_TLS_MODE: ${TLS_MODE:-internal}
+      CADDY_DEFAULT_SNI: ${TLS_DEFAULT_SNI:-localhost}
+      CADDY_ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+      CADDY_ACME_EMAIL: ${ACME_EMAIL:-}
+      CADDY_ACME_CA_ROOT: ${ACME_CA_ROOT:-/etc/ssl/certs/ca-certificates.crt}
+      CADDY_ACME_EAB_KEY_ID: ${ACME_EAB_KEY_ID:-}
+      CADDY_ACME_EAB_HMAC_KEY: ${ACME_EAB_HMAC_KEY:-}
+    volumes:
+      # Caddyfile, basic_auth_users and an optional ACME CA root.
+      # 'z' relabels the files for SELinux (Fedora/RHEL); other hosts ignore it.
+      - ./caddy:/etc/caddy:ro,z
+      - caddy-data:/data       # certificates, local CA, ACME account
+      - caddy-config:/config
+    networks:
+      - frontend
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  frontend: {}
+  backend:
+    internal: true
+
+volumes:
+  api-data: {}
+  caddy-data: {}
+  caddy-config: {}
